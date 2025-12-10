@@ -1,0 +1,112 @@
+
+import os
+import csv
+import spacy
+import pandas as pd
+from pyvis.network import Network
+import webbrowser
+import sys
+
+# === PATHS (adjust if needed) ===
+CSV_PATH = r"C:\Users\91984\Downloads\extended_famous_discoveries.csv"
+OUTPUT_DIR = r"C:\Users\91984\New folder\Clean_NLP_Project\output"
+os.makedirs(OUTPUT_DIR, exist_ok=True)
+
+OUTPUT_TRIPLETS = os.path.join(OUTPUT_DIR, "triplets_extracted.csv")
+OUTPUT_GRAPH = os.path.join(OUTPUT_DIR, "discovery_graph.html")
+
+# === 1) Check CSV existence ===
+if not os.path.exists(CSV_PATH):
+    print(f"❌ CSV not found: {CSV_PATH}")
+    sys.exit(1)
+print(f"✅ Found dataset: {CSV_PATH}")
+
+# === 2) Load CSV ===
+print("📂 Loading dataset...")
+df = pd.read_csv(CSV_PATH, header=None, names=["text"])
+print(f"✅ Loaded {len(df)} rows.\n")
+
+# === 3) Load spaCy model ===
+print("⚙️ Loading spaCy model...")
+try:
+    nlp = spacy.load("en_core_web_sm")
+except Exception as e:
+    print("❌ Failed to load spaCy model. Run: python -m spacy download en_core_web_sm")
+    raise e
+print("✅ spaCy model loaded.\n")
+
+# === 4) Extract triplets ===
+triplets = []
+print("🔍 Extracting Subject-Predicate-Object triplets...")
+for doc_text in df["text"]:
+    if not isinstance(doc_text, str) or doc_text.strip() == "":
+        continue
+    doc = nlp(doc_text)
+    subject = ""
+    predicate = ""
+    obj = ""
+    # simple rule-based extraction (can be improved)
+    for token in doc:
+        if "subj" in token.dep_:
+            subject = token.text
+        if "obj" in token.dep_:
+            obj = token.text
+        if token.pos_ == "VERB":
+            # prefer lemma for cleaner relation labels
+            predicate = token.lemma_
+    if subject and predicate and obj:
+        triplets.append((subject, predicate, obj))
+
+print(f"✅ Extracted {len(triplets)} triplets.\n")
+
+# === 5) Save triplets CSV (if any) ===
+if len(triplets) == 0:
+    print("⚠️ No triplets extracted. Nothing to visualize. Exiting.")
+    sys.exit(0)
+
+triplet_df = pd.DataFrame(triplets, columns=["Subject", "Predicate", "Object"])
+try:
+    triplet_df.to_csv(OUTPUT_TRIPLETS, index=False, quoting=csv.QUOTE_ALL)
+    print(f"💾 Triplets saved at: {OUTPUT_TRIPLETS}\n")
+except PermissionError:
+    print("⚠️ Permission error saving CSV. Close it if open and try again.")
+    fallback = os.path.expanduser("~/Desktop/triplets_extracted.csv")
+    triplet_df.to_csv(fallback, index=False, quoting=csv.QUOTE_ALL)
+    print(f"💾 Backup CSV saved at: {fallback}\n")
+
+# === 6) Build interactive graph (pyvis) ===
+print("🌐 Building interactive graph (pyvis)...")
+net = Network(height="750px", width="100%", bgcolor="#ffffff", font_color="black", directed=True)
+
+# Add nodes and edges. Use a set to avoid duplicate nodes styling work repeatedly.
+added_nodes = set()
+for _, row in triplet_df.iterrows():
+    subj = str(row["Subject"])
+    pred = str(row["Predicate"])
+    obj = str(row["Object"])
+
+    if subj not in added_nodes:
+        net.add_node(subj, label=subj, title=subj, color="#97c2fc")
+        added_nodes.add(subj)
+    if obj not in added_nodes:
+        net.add_node(obj, label=obj, title=obj, color="#fb7e81")
+        added_nodes.add(obj)
+    # add edge (label shown on hover; pyvis uses 'title' for hover text)
+    net.add_edge(subj, obj, title=pred)
+
+# === 7) Save HTML safely (this avoids notebook-related issues) ===
+try:
+    net.write_html(OUTPUT_GRAPH)   # write_html is safer than show() in scripts
+    print(f"✅ Graph HTML written to: {OUTPUT_GRAPH}")
+except Exception as e:
+    print(f"❌ Error writing HTML: {e}")
+    sys.exit(1)
+
+# === 8) Auto-open the file in the default browser (optional) ===
+try:
+    webbrowser.open("file://" + os.path.abspath(OUTPUT_GRAPH))
+    print("🔎 Opened graph in your default browser.")
+except Exception:
+    print("⚠️ Could not auto-open browser. Open the HTML file manually.")
+
+print("\n🎉 All done!")
